@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,8 +7,10 @@ name = "api-log"
 dynamic = ["version"]
 description = "透明代理式的 LLM API 请求采集与会话查看服务"
 readme = "README.md"
-# 旧式 text 写法：兼容 Python 3.8 可用的 setuptools。
-license = { text = "MIT" }
+# PEP 639：SPDX 表达式。构建后端 setuptools>=77 需要 Python 3.9+，
+# 因此 3.8 只能安装预构建的 wheel，不能从源码构建。
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Eric Teo" }]
 keywords = ["llm", "api", "proxy", "session", "logging", "fastapi"]
 classifiers = [

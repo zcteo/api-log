@@ -29,13 +29,32 @@
 
 ## 安装
 
-需要 Python 3.8 及以上版本。
+运行需要 Python 3.8 及以上版本。
+
+从 PyPI 安装（推荐）：
+
+```bash
+python3 -m pip install api-log
+```
+
+Python 3.8 仅支持安装预构建的 wheel，**不支持从源码构建**（构建后端
+`setuptools>=77` 需要 Python 3.9+）。3.8 上建议显式限定为 wheel，
+避免 pip 回退去构建 sdist：
+
+```bash
+python3 -m pip install --only-binary=:all: api-log
+```
+
+从源码或可编辑安装需要 Python 3.9 及以上：
 
 ```bash
 cd /data/open/api-log
 pip install -e . --break-system-packages
+```
 
-# 使用 NewAPI PostgreSQL 时额外安装
+使用 NewAPI PostgreSQL 时额外安装：
+
+```bash
 pip install "psycopg[binary]" --break-system-packages
 ```
 

@@ -1,3 +1,18 @@
+# 两阶段构建：
+#   1. python:3.12-slim：打 wheel（构建后端 setuptools>=77 需要 3.9+）；
+#   2. ubuntu:20.04：运行/测试环境（Python 3.8），只安装 wheel，
+#      验证“3.8 仅支持装 wheel 运行，不支持源码构建”。
+
+FROM python:3.12-slim AS builder
+
+ENV PIP_INDEX_URL=https://repo.huaweicloud.com/repository/pypi/simple \
+    PIP_TRUSTED_HOST=repo.huaweicloud.com
+
+WORKDIR /src
+COPY . /src
+RUN python -m pip wheel --no-cache-dir --no-deps --wheel-dir /wheels .
+
+
 FROM ubuntu:20.04
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -11,16 +26,19 @@ RUN printf '%s\n' \
       > /etc/apt/sources.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
-         python3 python3-pip python3-dev build-essential ca-certificates \
+         python3 python3-pip ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 # 华为云 PyPI 镜像
 RUN python3 -m pip config set global.index-url https://repo.huaweicloud.com/repository/pypi/simple \
     && python3 -m pip config set global.trusted-host repo.huaweicloud.com \
-    && python3 -m pip install --upgrade "pip<25" "setuptools<76" wheel
+    && python3 -m pip install --no-cache-dir --upgrade "pip<25"
 
-WORKDIR /src
-COPY . /src
-RUN python3 -m pip install --no-cache-dir -e . pytest
+WORKDIR /app
+COPY --from=builder /wheels /wheels
+# Python 3.8 只装 wheel，不执行任何源码构建。
+RUN python3 -m pip install --no-cache-dir --only-binary=:all: /wheels/*.whl \
+    && python3 -m pip install --no-cache-dir pytest
+COPY tests /app/tests
 
 CMD ["python3", "-m", "pytest", "-q", "tests"]
