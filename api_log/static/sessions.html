@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>会话记录</title>
+<link rel="stylesheet" href="{{ASSET_PREFIX}}/css/theme.css">
+<link rel="stylesheet" href="{{ASSET_PREFIX}}/css/sessions.css">
+<script>window.API_LOG_PREFIX = "{{PREFIX}}";</script>
+<script src="{{ASSET_PREFIX}}/js/sessions.js" defer></script>
+</head>
+<body>
+<div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
+
+<div id="app" hidden>
+  <header>
+    <div class="title-wrap">
+      <h1>会话记录</h1>
+      <span id="version" class="muted">v{{VERSION}}</span>
+      <span id="stats" class="muted"></span>
+    </div>
+    <div class="actions">
+      {{HOME_LINK}}
+      <button id="refresh" type="button">刷新</button>
+      <button id="logout" type="button" hidden>退出</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="panel sidebar">
+      <button id="range-trigger" class="range-trigger" type="button"
+              aria-haspopup="dialog" aria-expanded="false"
+              aria-controls="range-popup">
+        <span class="range-icon" aria-hidden="true"></span>
+        <span id="range-label" class="range-label is-empty">时间范围</span>
+      </button>
+      <div id="filter-panel" class="filters" hidden>
+        <div class="combo">
+          <input id="f-user" type="search" placeholder="按用户筛选"
+                 autocomplete="off" role="combobox" aria-autocomplete="list"
+                 aria-expanded="false" aria-controls="user-options">
+          <div id="user-options" class="combo-menu" role="listbox" hidden></div>
+        </div>
+        <div class="combo">
+          <input id="f-model" type="search" placeholder="按模型筛选"
+                 autocomplete="off" role="combobox" aria-autocomplete="list"
+                 aria-expanded="false" aria-controls="model-options">
+          <div id="model-options" class="combo-menu" role="listbox" hidden></div>
+        </div>
+        <input id="f-q" type="search" placeholder="标题或用户关键词" autocomplete="off">
+      </div>
+      <div class="filter-actions">
+        <button id="filter-toggle" class="filter-toggle" type="button"
+                aria-expanded="false" aria-controls="filter-panel"><span
+                id="filter-toggle-label">展开</span><span
+                class="chevron" aria-hidden="true"></span></button>
+        <button id="apply" type="button">查询</button>
+        <button id="reset" type="button">重置</button>
+        <button id="edit-toggle" type="button">编辑</button>
+      </div>
+      <div id="selection-tools" class="select-bar" hidden>
+        <label title="全选当前已加载的会话">
+          <input id="select-all" type="checkbox"> 全选
+        </label>
+        <span id="selection-count" class="muted">已选 0</span>
+        <button id="delete-selected" class="danger-button" type="button" disabled>
+          删除选中
+        </button>
+        <button id="finish-edit" type="button">完成</button>
+      </div>
+      <div id="session-list" class="scroll"></div>
+      <div class="pager">
+        <div class="pager-nav">
+          <button id="prev-page" type="button" aria-label="上一页" disabled>‹</button>
+          <span class="page-info">
+            <input id="page-jump" type="number" min="1" value="1"
+                   inputmode="numeric" aria-label="跳转到页码">
+            <span>/</span>
+            <input id="page-total" type="number" value="1" readonly
+                   tabindex="-1" aria-label="总页数">
+          </span>
+          <button id="next-page" type="button" aria-label="下一页" disabled>›</button>
+        </div>
+        <div class="combo pager-size">
+          <input id="page-size" type="text" readonly
+                 aria-label="每页条数" aria-haspopup="listbox"
+                 aria-expanded="false" aria-controls="page-size-options">
+          <div id="page-size-options" class="combo-menu up" role="listbox"
+               hidden></div>
+        </div>
+      </div>
+    </aside>
+
+    <section class="panel detail" id="detail">
+      <div id="detail-empty" class="empty">选择左侧会话查看完整对话</div>
+      <div id="detail-view" hidden>
+        <div class="detail-head">
+          <button id="back" class="back" type="button"
+                  aria-label="返回" title="返回">
+            <svg viewBox="0 0 24 24" width="20" height="20"
+                 aria-hidden="true" focusable="false">
+              <path d="M15 5 8 12l7 7" fill="none" stroke="currentColor"
+                    stroke-width="2" stroke-linecap="round"
+                    stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <div class="grow">
+            <h2 id="s-title"></h2>
+            <div id="s-meta" class="muted"></div>
+          </div>
+          <div class="actions">
+            <button id="delete-session" class="danger-button icon-button"
+                    type="button" aria-label="删除会话" title="删除会话"
+                    disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M4 7h16M10 4h4M6 7l1 13h10l1-13M10 11v6M14 11v6"
+                      fill="none" stroke="currentColor" stroke-width="2"
+                      stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+            <a id="export" class="button icon-button" href="#" download
+               aria-label="导出" title="导出">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 4v11M8 11l4 4 4-4M5 20h14"
+                      fill="none" stroke="currentColor" stroke-width="2"
+                      stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </a>
+          </div>
+        </div>
+        <div id="turns" class="detail-body"></div>
+      </div>
+    </section>
+  </div>
+
+  <div id="range-popup" class="range-popup" role="dialog"
+       aria-label="选择时间范围" hidden>
+    <div class="range-fields">
+      <label class="range-item">
+        <span class="range-caption">起始时间</span>
+        <input id="f-from" type="datetime-local" step="60">
+      </label>
+      <label class="range-item">
+        <span class="range-caption">结束时间</span>
+        <input id="f-to" type="datetime-local" step="60">
+      </label>
+    </div>
+    <div class="range-presets">
+      <button type="button" data-preset="today">今天</button>
+      <button type="button" data-preset="7d">7 天</button>
+      <button type="button" data-preset="week">本周</button>
+      <button type="button" data-preset="30d">30 天</button>
+      <button type="button" data-preset="month">本月</button>
+    </div>
+    <div class="range-actions">
+      <button id="range-confirm" class="range-confirm" type="button">确认</button>
+    </div>
+  </div>
+</div>
+
+<div id="login" hidden>
+  <form id="login-form" class="login-card">
+    <h2>查看会话记录</h2>
+    <p>会话记录包含完整的请求与响应内容，请输入访问密钥。</p>
+    <label for="login-key" class="muted">访问密钥</label>
+    <input id="login-key" type="password" required maxlength="1024"
+           autocomplete="off" autocapitalize="off" spellcheck="false"
+           placeholder="请输入访问密钥">
+    <p id="login-error" class="error" role="alert" hidden></p>
+    <div class="actions">
+      {{HOME_LINK}}
+      <button id="login-submit" type="submit">进入</button>
+    </div>
+  </form>
+</div>
+
+<dialog id="confirm-dialog" class="confirm-dialog" role="alertdialog"
+        aria-labelledby="confirm-title" aria-describedby="confirm-message">
+  <form id="confirm-form" method="dialog">
+    <h2 id="confirm-title">确认删除</h2>
+    <p id="confirm-message"></p>
+    <div class="confirm-actions">
+      <button id="confirm-cancel" type="submit" value="cancel" autofocus>取消</button>
+      <button id="confirm-ok" class="danger-button" type="submit" value="confirm">
+        删除
+      </button>
+    </div>
+  </form>
+</dialog>
+</body>
+</html>

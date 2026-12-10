@@ -1,0 +1,53 @@
+/* 两个页面共用的主题：颜色变量、页面底色、基础控件与浮层提示。
+   页面各自的样式放在同目录下的 sessions.css。 */
+:root{
+  color-scheme:dark;
+  --bg:#0d1117;
+  --panel:rgba(255,255,255,.045);
+  --panel-border:rgba(255,255,255,.09);
+  --text:#e6edf3;
+  --muted:#8b949e;
+  --accent:#58a6ff;
+  --green:#3fb950;
+  --red:#f85149;
+  --orange:#d29922;
+  --radius:16px;
+  --mono:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{
+  margin:0;height:100%;height:100dvh;min-width:0;overflow:hidden;color:var(--text);
+  display:flex;flex-direction:column;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,
+    "Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif;
+  background:
+    radial-gradient(1200px 500px at 20% -10%,rgba(88,166,255,.12),transparent 60%),
+    radial-gradient(900px 500px at 90% 110%,rgba(63,185,80,.08),transparent 60%),
+    var(--bg);
+}
+button,.button{
+  background:rgba(255,255,255,.06);color:var(--text);
+  border:1px solid var(--panel-border);border-radius:8px;
+  font:inherit;font-size:13px;line-height:1.2;text-align:center;
+  white-space:nowrap;cursor:pointer;
+  transition:background .15s,transform .05s;
+  touch-action:manipulation;-webkit-tap-highlight-color:transparent;
+}
+button:hover,.button:hover{background:rgba(255,255,255,.12)}
+button:active,.button:active{transform:scale(.97)}
+button:disabled{opacity:.5;cursor:not-allowed;transform:none}
+.danger-button{color:#ff938d;border-color:rgba(248,81,73,.4)}
+.danger-button:hover:not(:disabled){background:rgba(248,81,73,.12)}
+
+/* 底部浮层提示：监控页的重启状态与会话页的 toast。 */
+.restart-status,.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);
+  z-index:90;margin:0;padding:9px 16px;border-radius:10px;font-size:13px;
+  line-height:1.5;text-align:left;word-break:break-word;
+  color:var(--text);background:rgba(22,27,34,.97);
+  border:1px solid var(--panel-border);
+  box-shadow:0 10px 30px rgba(0,0,0,.45);
+  max-width:min(560px,calc(100vw - 32px))}
+.toast{cursor:pointer}

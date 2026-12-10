@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "api-log"
+dynamic = ["version"]
+description = "透明代理式的 LLM API 请求采集与会话查看服务"
+readme = "README.md"
+# 旧式 text 写法：兼容 Python 3.8 可用的 setuptools。
+license = { text = "MIT" }
+authors = [{ name = "Eric Teo" }]
+keywords = ["llm", "api", "proxy", "session", "logging", "fastapi"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Environment :: Web Environment",
+  "Operating System :: OS Independent",
+]
+requires-python = ">=3.8"
+dependencies = [
+  "fastapi>=0.100,<1",
+  "uvicorn>=0.23,<1",
+  "httpx>=0.24,<1",
+]
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.1,<4"]
+
+[project.urls]
+Homepage = "https://github.com/zcteo/api-log"
+Repository = "https://github.com/zcteo/api-log"
+
+[project.scripts]
+api-log = "api_log.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["api_log*"]
+
+[tool.setuptools.dynamic]
+version = {attr = "api_log.version.__version__"}
+
+[tool.setuptools.package-data]
+api_log = [
+  "static/sessions.html",
+  "static/css/*.css",
+  "static/js/*.js",
+]

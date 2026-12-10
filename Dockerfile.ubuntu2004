@@ -1,0 +1,26 @@
+FROM ubuntu:20.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# 华为云 Ubuntu 20.04 镜像
+RUN printf '%s\n' \
+      'deb http://repo.huaweicloud.com/ubuntu/ focal main restricted universe multiverse' \
+      'deb http://repo.huaweicloud.com/ubuntu/ focal-updates main restricted universe multiverse' \
+      'deb http://repo.huaweicloud.com/ubuntu/ focal-backports main restricted universe multiverse' \
+      'deb http://repo.huaweicloud.com/ubuntu/ focal-security main restricted universe multiverse' \
+      > /etc/apt/sources.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+         python3 python3-pip python3-dev build-essential ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# 华为云 PyPI 镜像
+RUN python3 -m pip config set global.index-url https://repo.huaweicloud.com/repository/pypi/simple \
+    && python3 -m pip config set global.trusted-host repo.huaweicloud.com \
+    && python3 -m pip install --upgrade "pip<25" "setuptools<76" wheel
+
+WORKDIR /src
+COPY . /src
+RUN python3 -m pip install --no-cache-dir -e . pytest
+
+CMD ["python3", "-m", "pytest", "-q", "tests"]
