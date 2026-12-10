@@ -56,6 +56,12 @@ cp config.example.json config.json
 python3 -m api_log --config config.json
 ```
 
+安装包内也自带示例配置，可以直接输出：
+
+```bash
+api-log --print-example-config > config.json
+```
+
 默认监听 `0.0.0.0:8001`，把客户端原本指向上游的地址改到本服务即可。
 如果希望客户端零改动，可以交换端口：api-log 监听原上游端口，
 上游改到另一个端口。

@@ -1,0 +1,44 @@
+{
+  "listen_host": "0.0.0.0",
+  "listen_port": 8001,
+  "upstream": "http://127.0.0.1:8002",
+  "route_prefix": "/api-log",
+  "home_url": "/",
+  "access_key": "",
+  "capture_paths": [
+    "/v1/chat/completions",
+    "/v1/completions",
+    "/v1/messages",
+    "/v1/responses"
+  ],
+  "backend_name": "upstream",
+  "forward_client_ip": true,
+  "request_timeout_seconds": 600,
+  "connect_timeout_seconds": 10,
+  "newapi": {
+    "dsn": "",
+    "miss_ttl_seconds": 60,
+    "connect_timeout_seconds": 3
+  },
+  "dir": "./sessions",
+  "max_request_bytes": 67108864,
+  "max_response_bytes": 67108864,
+  "max_capture_bytes": 268435456,
+  "queue_max_bytes": 268435456,
+  "session_window_seconds": 21600,
+  "retention_days": 14,
+  "max_total_bytes": 107374182400,
+  "auth_ttl_seconds": 43200,
+  "open_files": 64,
+  "trust_proxy_headers": false,
+  "shm_dir": "/dev/shm/api-log-sessions",
+  "backup_interval_seconds": 300,
+  "title": {
+    "enabled": true,
+    "mode": "auto",
+    "model": "",
+    "endpoint": "",
+    "key": "",
+    "timeout_seconds": 30
+  }
+}

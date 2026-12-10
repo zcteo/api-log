@@ -41,6 +41,7 @@ version = {attr = "api_log.version.__version__"}
 
 [tool.setuptools.package-data]
 api_log = [
+  "config.example.json",
   "static/sessions.html",
   "static/css/*.css",
   "static/js/*.js",

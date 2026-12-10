@@ -28,7 +28,21 @@ def _parse_args(argv=None):
         default=None,
         help="覆盖配置中的 listen_port",
     )
+    parser.add_argument(
+        "--print-example-config",
+        action="store_true",
+        help="输出包内示例配置后退出",
+    )
     return parser.parse_args(argv)
+
+
+def print_example_config():
+    path = Path(__file__).resolve().parent / "config.example.json"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise SystemExit(f"读取示例配置失败：{exc}")
+    sys.stdout.write(text if text.endswith("\n") else text + "\n")
 
 
 def load_config(path):
@@ -51,6 +65,9 @@ def load_config(path):
 
 def main(argv=None):
     args = _parse_args(argv)
+    if args.print_example_config:
+        print_example_config()
+        return
     cfg = load_config(args.config)
     if args.host:
         cfg.listen_host = args.host

@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import sys
 import unittest
@@ -5,6 +7,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import api_log
+from api_log.__main__ import main
 from api_log.config import (
     DEFAULT_CAPTURE_PATHS,
     ConfigError,
@@ -225,6 +229,26 @@ class ProxyConfigTests(unittest.TestCase):
     def test_missing_access_key_is_anonymous(self):
         cfg = ProxyConfig.from_mapping({"upstream": "http://upstream.test"})
         self.assertEqual(cfg.session.access_key, "")
+
+
+class PackagedExampleTests(unittest.TestCase):
+    def test_packaged_example_matches_root(self):
+        root = Path(__file__).resolve().parents[1] / "config.example.json"
+        packaged = (
+            Path(api_log.__file__).resolve().parent / "config.example.json"
+        )
+        self.assertEqual(
+            packaged.read_text(encoding="utf-8"),
+            root.read_text(encoding="utf-8"),
+        )
+
+    def test_print_example_config(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            main(["--print-example-config"])
+        data = json.loads(buf.getvalue())
+        self.assertEqual(data["backend_name"], "upstream")
+        self.assertIn("capture_paths", data)
 
 
 if __name__ == "__main__":
