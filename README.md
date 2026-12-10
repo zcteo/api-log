@@ -26,6 +26,8 @@
   默认 `/api-log`。
 - **可进程内集成**：构造 `SessionConfig` 后交给 `ApiLog` 即可嵌入任意
   FastAPI 应用。
+- **独立部署可重启**：页面提供“重启服务”按钮，优雅退出后原样重新执行
+  当前命令行；集成部署自动禁用该功能，避免误重启宿主进程。
 
 ## 安装
 
@@ -48,7 +50,7 @@ python3 -m pip install --only-binary=:all: api-log
 从源码或可编辑安装需要 Python 3.9 及以上：
 
 ```bash
-cd /data/open/api-log
+cd /path/to/api-log
 pip install -e . --break-system-packages
 ```
 
@@ -75,6 +77,14 @@ python3 -m api_log --print-example-config > config.json
 python3 -m api_log --config config.json
 ```
 
+查看版本号：
+
+```bash
+api-log --version
+# 或
+python3 -m api_log --version
+```
+
 默认监听 `0.0.0.0:8001`，把客户端原本指向上游的地址改到本服务即可。
 如果希望客户端零改动，可以交换端口：api-log 监听原上游端口，
 上游改到另一个端口。
@@ -87,20 +97,27 @@ python3 -m api_log --config config.json
   `~/.local/share/api-log/sessions`；
 - macOS：`~/Library/Application Support/api-log/sessions`；
 - Windows：`%LOCALAPPDATA%\api-log\sessions`；
-- 容器等场景：设置环境变量 `API_LOG_DATA_DIR` 可整体替换数据目录。
+- 容器等场景：设置环境变量 `API_LOG_DATA_DIR` 可替换数据根目录，
+  会话库仍位于其下的 `sessions/`。
 
 需要放到别处时，在配置里把 `dir` 改成绝对路径即可。
 
 打开 `http://<host>:<port>/api-log` 查看会话记录。`access_key` 为空时
 允许匿名访问；非空时页面会要求输入密钥。
 
+独立运行时，如果配置了非空 `access_key`，页面右上角会显示“重启服务”
+按钮。确认后会等待进行中的请求最多 30 秒，然后由命令行入口原样重新
+执行当前进程（保留解释器参数、脚本参数、环境变量和工作目录），
+不会重启上游服务。
+`access_key` 为空时不提供重启入口，避免匿名用户重启服务。
+
 健康检查在 `<route_prefix>/healthz`，默认 `GET /api-log/healthz`；
-根路径 `/healthz` 不再保留，会和其他普通路径一样转发给上游。
+根路径 `/healthz` 会和其他普通路径一样转发给上游。
 
 ## 配置
 
 所有字段都有包内默认值，配置文件是可选的。包内自带
-`config.example.json`，列出了完整字段和默认值，可以用
+`config.example.json`，列出了主要字段和默认值，可以用
 `--print-example-config` 输出后修改。
 
 | 字段 | 默认值 | 说明 |
@@ -124,10 +141,10 @@ python3 -m api_log --config config.json
 | `backup_interval_seconds` | `300` | 配置 `runtime_dir` 时的备份间隔 |
 | `max_request_bytes` / `max_response_bytes` | `64 MiB` | 单轮内容保存阈值 |
 | `max_capture_bytes` | `256 MiB` | 响应采集硬上限 |
-| `queue_max_bytes` | `64 MiB` | 后台写盘队列上限 |
+| `queue_max_bytes` | `256 MiB` | 后台写盘队列上限 |
 | `session_window_seconds` | `21600` | 会话聚合时间窗 |
 | `retention_days` / `max_total_bytes` | `14` / `100 GiB` | 清理策略，`0` 表示不限制 |
-| `auth_ttl_seconds` | `43200` | 页面 Cookie 有效期（集成鉴权时使用） |
+| `auth_ttl_seconds` | `43200` | 页面 Cookie 有效期 |
 | `open_files` | `64` | 同时保持的采集临时文件句柄上限 |
 | `trust_proxy_headers` | `false` | 是否信任入站 `X-Real-IP` / `X-Forwarded-For` |
 | `title.enabled` | `true` | 是否自动生成标题 |
@@ -203,7 +220,7 @@ postgresql://user:password@127.0.0.1:5432/new-api
   `runtime_dir` 为空时不会启动备份定时器。
 - 消息按内容哈希去重，请求只保存相对上一条请求的增量，重建时沿
   `base_request` 链拼接。
-- `title_enabled` 控制是否用会话模型自动生成标题。
+- `title.enabled` 控制是否用会话模型自动生成标题。
 - 磁盘上的消息仍是明文（gzip 压缩），请按合规要求配置保留期和目录权限。
 
 ## 作为包集成
@@ -246,9 +263,9 @@ rec.finish(status, content_type, content_encoding)
 覆盖；`access_key`、`base_dir` 这类宿主上下文在解析完成后直接给
 返回对象赋值即可（必须在 `ApiLog(...)` 之前完成）。
 
-`SessionConfig` 还携带 `route_prefix`、`home_url`、`cookie_name`、
-`capture_paths` 等页面/采集参数，`session_log.install(app)` 不需要再
-传这些参数。
+集成部署不会绑定 Uvicorn Server，页面不会显示“重启服务”，
+`<route_prefix>/restart` 在未绑定 Server 时返回 503；宿主进程的生命
+周期仍由宿主自行管理。
 
 `begin()` 会自动：
 

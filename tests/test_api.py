@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 from fastapi import FastAPI
@@ -11,7 +12,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from helpers import make_cfg, make_doc_and_analysis
-from api_log import SessionCapture, __version__, install_session_api
+from api_log import (
+    RESTART_GRACE_SECONDS,
+    RestartController,
+    SessionCapture,
+    __version__,
+    install_session_api,
+)
 from api_log.store import SessionStore
 
 
@@ -72,6 +79,9 @@ class SessionApiTests(unittest.IsolatedAsyncioTestCase):
                 "access_required": True,
                 "auth_ttl_seconds": 3600,
                 "prefix": self.prefix,
+                "boot_id": "",
+                "restart_enabled": False,
+                "restart_grace_seconds": RESTART_GRACE_SECONDS,
             },
         )
 
@@ -153,6 +163,100 @@ class SessionApiTests(unittest.IsolatedAsyncioTestCase):
             "/other", headers={"Accept-Encoding": "gzip"}
         )
         self.assertIsNone(other.headers.get("content-encoding"))
+
+
+class RestartApiTests(unittest.IsolatedAsyncioTestCase):
+    """独立入口绑定 Server 后才允许重启。"""
+
+    prefix = "/api-log"
+
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="api-log-restart-")
+        self.addCleanup(self.tmp.cleanup)
+        self.cfg = make_cfg(
+            Path(self.tmp.name),
+            access_key="secret-key",
+            route_prefix=self.prefix,
+        )
+        self.store = SessionStore(self.cfg)
+        self.store.initialize()
+        self.capture = SessionCapture(self.cfg, store=self.store)
+        self.restart = RestartController()
+        self.server = SimpleNamespace(should_exit=False)
+        self.app = FastAPI()
+        install_session_api(
+            self.app, self.capture, restart=self.restart
+        )
+        self.client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=self.app),
+            base_url="http://api-log.test",
+        )
+        self.addAsyncCleanup(self.client.aclose)
+
+    async def asyncTearDown(self):
+        self.store.close()
+
+    async def login(self):
+        response = await self.client.post(
+            self.prefix + "/auth", json={"key": "secret-key"}
+        )
+        self.assertEqual(response.status_code, 200)
+
+    async def test_unbound_or_unauthenticated_restart_is_disabled(self):
+        status = await self.client.get(self.prefix + "/status")
+        self.assertEqual(status.json()["boot_id"], self.restart.boot_id)
+        self.assertFalse(status.json()["restart_enabled"])
+
+        # 未登录时先返回 401；登录后未绑定 Server 才返回 503。
+        unauthorized = await self.client.post(
+            self.prefix + "/restart", json={}
+        )
+        self.assertEqual(unauthorized.status_code, 401)
+
+        await self.login()
+        disabled = await self.client.post(self.prefix + "/restart", json={})
+        self.assertEqual(disabled.status_code, 503)
+        self.assertFalse(self.server.should_exit)
+
+        self.restart.bind(self.server)
+        status = await self.client.get(self.prefix + "/status")
+        self.assertTrue(status.json()["restart_enabled"])
+
+        # 没有访问密钥时即使已绑定也不允许重启。
+        self.cfg.access_key = ""
+        status = await self.client.get(self.prefix + "/status")
+        self.assertFalse(status.json()["restart_enabled"])
+        disabled = await self.client.post(self.prefix + "/restart", json={})
+        self.assertEqual(disabled.status_code, 503)
+        self.assertFalse(self.server.should_exit)
+
+    async def test_restart_requires_json_and_stops_bound_server_once(self):
+        self.restart.bind(self.server)
+        await self.login()
+
+        wrong_type = await self.client.post(
+            self.prefix + "/restart",
+            content="{}",
+            headers={"Content-Type": "text/plain"},
+        )
+        self.assertEqual(wrong_type.status_code, 415)
+        self.assertFalse(self.server.should_exit)
+
+        response = await self.client.post(self.prefix + "/restart", json={})
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(
+            response.json(),
+            {"status": "restarting", "boot_id": self.restart.boot_id},
+        )
+        self.assertTrue(self.server.should_exit)
+        self.assertTrue(self.restart.requested)
+
+        status = await self.client.get(self.prefix + "/status")
+        self.assertFalse(status.json()["restart_enabled"])
+
+        again = await self.client.post(self.prefix + "/restart", json={})
+        self.assertEqual(again.status_code, 202)
+        self.assertTrue(self.server.should_exit)
 
 
 class CustomPrefixTests(SessionApiTests):

@@ -98,16 +98,18 @@ def create_app(
     log=None,
     service=None,
     client=None,
+    restart=None,
 ):
     """根据 ``ProxyConfig`` 构建独立代理应用。
 
     ``service`` / ``client`` 可注入，便于宿主复用连接或测试；默认由本
-    函数创建并在关闭时释放。
+    函数创建并在关闭时释放。``restart`` 只由独立命令行入口传入，集成
+    部署不传时页面重启功能保持禁用。
     """
     log = log or _default_log
     owns_service = service is None
     if service is None:
-        service = ApiLog(proxy_cfg.session, log=log)
+        service = ApiLog(proxy_cfg.session, log=log, restart=restart)
     prefix = normalize_prefix(
         getattr(service.cfg, "route_prefix", "/api-log")
     )

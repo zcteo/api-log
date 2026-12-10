@@ -20,6 +20,7 @@ from .api import install_session_api
 from .capture import NULL_RECORD, SessionRecorder
 from .config import DEFAULT_CAPTURE_PATHS, should_capture_path
 from .context import CaptureContext
+from .restart import RestartController
 from .users import UsernameResolver, auth_headers_from, protocol_headers_from
 
 
@@ -30,9 +31,11 @@ def _default_log(*args):
 class ApiLog:
     """一次创建、直接使用的会话记录服务。"""
 
-    def __init__(self, cfg, *, log=None, title_generator=None):
+    def __init__(self, cfg, *, log=None, title_generator=None, restart=None):
         self.cfg = cfg
         self.log = log or _default_log
+        # 默认未绑定 Server：集成部署不会启用重启；独立入口会传入并绑定。
+        self.restart = restart or RestartController()
         self.recorder = SessionRecorder(
             cfg, log=self.log, title_generator=title_generator
         )
@@ -88,7 +91,7 @@ class ApiLog:
         前缀、鉴权、首页地址、Cookie 名称和静态目录都来自
         ``SessionConfig``，因此宿主直接调用 ``session_log.install(app)``。
         """
-        return install_session_api(app, self.recorder)
+        return install_session_api(app, self.recorder, restart=self.restart)
 
     async def begin(
         self,

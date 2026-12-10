@@ -16,7 +16,11 @@ const state = {
   deleting: false,
   detail: null,
   docCache: new Map(),
-  accessRequired: false
+  accessRequired: false,
+  restartEnabled: false,
+  restarting: false,
+  bootId: '',
+  restartGraceSeconds: 30
 };
 
 function esc(value) {
@@ -199,6 +203,86 @@ document.getElementById('logout').onclick = async function () {
   } catch (_) { }
   window.location.reload();
 };
+
+async function waitForRestart(bootId) {
+  const deadline = performance.now() +
+    (Number(state.restartGraceSeconds || 30) + 90) * 1000;
+  while (performance.now() < deadline) {
+    try {
+      const response = await fetch(API_LOG_PREFIX + '/status', {
+        cache: 'no-store'
+      });
+      if (response.ok) {
+        const status = await response.json();
+        if (status.boot_id && status.boot_id !== bootId) return status;
+      }
+    } catch (_) {
+      // 断连是重启的正常阶段，只轮询状态，绝不自动重发重启请求。
+    }
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  throw new Error('restart timeout');
+}
+
+async function restartService() {
+  if (state.restarting || !state.restartEnabled) return;
+  const confirmed = await confirmAction(
+    '重启期间页面会短暂不可用，进行中的请求会尽量等待完成；不会重启上游服务。确认重启？',
+    { title: '重启服务', okText: '确认重启' }
+  );
+  if (!confirmed) return;
+
+  state.restarting = true;
+  const button = document.getElementById('restart');
+  button.disabled = true;
+  button.textContent = '正在重启…';
+  const bootId = state.bootId;
+  try {
+    let response = null;
+    try {
+      response = await fetch(API_LOG_PREFIX + '/restart', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}'
+      });
+    } catch (_) {
+      // 响应丢失也可能已经执行；继续等待启动标识变化，不重发请求。
+    }
+    if (response && !response.ok) {
+      let message = {
+        400: '重启请求格式错误，请刷新页面后再试。',
+        401: '登录状态已失效，请重新登录。',
+        403: '没有重启权限。',
+        413: '重启请求过大。',
+        415: '请求格式不受支持，请刷新页面后再试。',
+        503: '当前部署不允许重启。'
+      }[response.status];
+      if (!message) {
+        try {
+          const data = await response.json();
+          message = (data.error && data.error.message) ||
+            data.detail || ('HTTP ' + response.status);
+        } catch (_) {
+          message = 'HTTP ' + response.status;
+        }
+      }
+      showNotice(message, true);
+      return;
+    }
+    showNotice('重启请求已发送，正在等待服务恢复…', false, 0);
+    const status = await waitForRestart(bootId);
+    state.bootId = status.boot_id || state.bootId;
+    showNotice('服务已重启，正在刷新页面…', false, 0);
+    setTimeout(() => window.location.reload(), 600);
+  } catch (_) {
+    showNotice('等待服务恢复超时，请检查服务进程与日志。', true, 0);
+  } finally {
+    state.restarting = false;
+    button.disabled = !state.restartEnabled;
+    button.textContent = '重启服务';
+  }
+}
+document.getElementById('restart').onclick = restartService;
 
 function filterParams() {
   const params = new URLSearchParams();
@@ -1625,7 +1709,13 @@ async function init() {
       return;
     }
     state.accessRequired = Boolean(status.access_required);
+    state.bootId = status.boot_id || '';
+    state.restartEnabled = status.restart_enabled === true;
+    state.restartGraceSeconds = Number(status.restart_grace_seconds) || 30;
     document.getElementById('logout').hidden = !state.accessRequired;
+    const restartButton = document.getElementById('restart');
+    restartButton.hidden = !state.restartEnabled;
+    restartButton.disabled = false;
     if (state.accessRequired) {
       const who = await fetch(API_LOG_PREFIX + '/api/whoami', { cache: 'no-store' });
       if (who.status === 401) {

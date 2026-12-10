@@ -19,11 +19,13 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from starlette.background import BackgroundTask
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.staticfiles import StaticFiles
 
 from .compat import to_thread
 from .config import normalize_prefix
+from .restart import RESTART_GRACE_SECONDS
 from .version import __version__
 
 DEFAULT_PREFIX = "/api-log"
@@ -85,11 +87,14 @@ def _render_page(static_dir, prefix, asset_prefix, home_url):
     )
 
 
-def create_router(capture):
+def create_router(capture, restart=None):
     """构建会话页与 API 路由。
 
     ``capture`` 是 ``SessionCapture``/``SessionRecorder`` 实例。路由前缀、
     鉴权密钥、首页地址、Cookie 名称和静态目录全部来自 ``capture.cfg``。
+
+    ``restart`` 只在独立入口中绑定过 Uvicorn Server；集成部署传入
+    ``None`` 或未绑定的控制器，重启接口与页面入口都保持禁用。
     """
     cfg = capture.cfg
     prefix = normalize_prefix(getattr(cfg, "route_prefix", DEFAULT_PREFIX))
@@ -158,6 +163,18 @@ def create_router(capture):
             return
         raise HTTPException(status_code=401, detail="Unauthorized")
 
+    def _restart_available():
+        # 独立部署 + 已绑定 Uvicorn + 配置了访问密钥才允许重启。
+        return (
+            restart is not None
+            and restart.enabled
+            and _access_required()
+        )
+
+    def _restart_enabled():
+        # 请求已接受后，页面不再显示可重启状态；重复请求仍返回 202。
+        return _restart_available() and not restart.requested
+
     @router.get("")
     @router.get("/")
     async def sessions_page():
@@ -167,12 +184,18 @@ def create_router(capture):
 
     @router.get("/status")
     async def sessions_status():
-        return {
-            "enabled": bool(capture.enabled),
-            "access_required": _access_required(),
-            "auth_ttl_seconds": int(capture.cfg.auth_ttl_seconds),
-            "prefix": prefix,
-        }
+        return JSONResponse(
+            {
+                "enabled": bool(capture.enabled),
+                "access_required": _access_required(),
+                "auth_ttl_seconds": int(capture.cfg.auth_ttl_seconds),
+                "prefix": prefix,
+                "boot_id": restart.boot_id if restart is not None else "",
+                "restart_enabled": _restart_enabled(),
+                "restart_grace_seconds": RESTART_GRACE_SECONDS,
+            },
+            headers={"Cache-Control": "no-store"},
+        )
 
     @router.post("/auth")
     async def sessions_auth(request: Request):
@@ -230,6 +253,47 @@ def create_router(capture):
         response = JSONResponse({"ok": True})
         response.delete_cookie(cookie_name, path=cookie_path)
         return response
+
+    @router.post("/restart", dependencies=[Depends(require_auth)])
+    async def sessions_restart(request: Request):
+        if not _restart_available():
+            return _error(
+                503,
+                "Restart is only available when api-log runs standalone "
+                "with access_key configured",
+            )
+        content_type = (
+            request.headers.get("content-type", "")
+            .split(";", 1)[0]
+            .strip()
+            .lower()
+        )
+        if content_type != "application/json":
+            return _error(415, "Restart requires application/json")
+        # 读取并限制请求体，避免空响应或超大请求影响退出流程。
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > MAX_AUTH_BODY_BYTES:
+                return _error(413, "Restart request is too large")
+            body.extend(chunk)
+        if body.strip():
+            try:
+                payload = json.loads(body)
+            except (ValueError, UnicodeError, RecursionError):
+                return _error(400, "Invalid restart request")
+            if not isinstance(payload, dict):
+                return _error(400, "Invalid restart request")
+
+        background = None
+        if not restart.requested:
+            restart.requested = True
+            background = BackgroundTask(restart.stop_server)
+        return JSONResponse(
+            status_code=202,
+            content={"status": "restarting", "boot_id": restart.boot_id},
+            headers={"Cache-Control": "no-store"},
+            background=background,
+        )
 
     @router.get("/api/whoami")
     async def whoami(request: Request, _=Depends(require_auth)):
@@ -386,11 +450,12 @@ def create_router(capture):
     return router
 
 
-def install_session_api(app, capture):
+def install_session_api(app, capture, restart=None):
     """把会话页面、API 与静态资源注册到指定 FastAPI 应用。
 
     必须在 catch-all 代理路由之前调用，否则资源会被代理吞掉。前缀、
-    鉴权、Cookie 名称和静态目录全部由 ``capture.cfg`` 决定。
+    鉴权、Cookie 名称和静态目录全部由 ``capture.cfg`` 决定。只有独立
+    入口会传入已绑定的 ``restart`` 控制器，集成部署保持禁用。
     """
     cfg = capture.cfg
     prefix = normalize_prefix(getattr(cfg, "route_prefix", DEFAULT_PREFIX))
@@ -406,6 +471,6 @@ def install_session_api(app, capture):
         StaticFiles(directory=str(DEFAULT_STATIC_DIR), html=False),
         name="api-log-assets",
     )
-    router = create_router(capture)
+    router = create_router(capture, restart=restart)
     app.include_router(router)
     return router

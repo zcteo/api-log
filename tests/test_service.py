@@ -96,6 +96,28 @@ class ApiLogServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(page.status_code, 200)
             self.assertIn("返回首页", page.text)
 
+    async def test_integrated_install_disables_restart(self):
+        from fastapi import FastAPI
+        import httpx
+
+        self.cfg.access_key = "secret-key"
+        app = FastAPI()
+        self.service.install(app)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://api-log.test",
+        ) as client:
+            status = await client.get(self.cfg.route_prefix + "/status")
+            self.assertFalse(status.json()["restart_enabled"])
+            login = await client.post(
+                self.cfg.route_prefix + "/auth", json={"key": "secret-key"}
+            )
+            self.assertEqual(login.status_code, 200)
+            response = await client.post(
+                self.cfg.route_prefix + "/restart", json={}
+            )
+            self.assertEqual(response.status_code, 503)
+
 
 if __name__ == "__main__":
     unittest.main()

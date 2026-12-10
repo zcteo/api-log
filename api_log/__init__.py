@@ -29,6 +29,7 @@ from .config import (
 )
 from .context import CaptureContext
 from .proxy import create_app
+from .restart import RESTART_GRACE_SECONDS, RestartController
 from .service import ApiLog
 from .users import (
     UsernameResolver,
@@ -50,6 +51,8 @@ __all__ = [
     "SessionConfig",
     "TitleConfig",
     "ProxyConfig",
+    "RestartController",
+    "RESTART_GRACE_SECONDS",
     "ConfigError",
     "CaptureContext",
     "UsernameResolver",

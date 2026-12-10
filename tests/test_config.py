@@ -5,11 +5,13 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import api_log
-from api_log.__main__ import main
+from api_log.__main__ import _restart_argv, main, run
 from api_log.config import (
     DEFAULT_CAPTURE_PATHS,
     ConfigError,
@@ -330,6 +332,89 @@ class ProxyConfigTests(unittest.TestCase):
     def test_missing_access_key_is_anonymous(self):
         cfg = ProxyConfig.from_mapping({"upstream": "http://upstream.test"})
         self.assertEqual(cfg.session.access_key, "")
+
+
+class RestartEntrypointTests(unittest.TestCase):
+    def test_restart_argv_uses_original_interpreter_and_arguments(self):
+        original = ["/usr/bin/python3", "-u", "-m", "api_log", "--config", "x"]
+        with mock.patch.object(sys, "orig_argv", original):
+            self.assertEqual(
+                _restart_argv(),
+                [sys.executable, "-u", "-m", "api_log", "--config", "x"],
+            )
+
+    def test_restart_argv_falls_back_for_python_38(self):
+        with mock.patch.object(sys, "orig_argv", None, create=True), \
+                mock.patch.object(sys, "argv", ["api-log", "--port", "9000"]):
+            self.assertEqual(
+                _restart_argv(),
+                [sys.executable, "-m", "api_log", "--port", "9000"],
+            )
+
+    def test_run_reexecs_only_after_restart_requested(self):
+        controller = SimpleNamespace(
+            requested=False,
+            bind=lambda server: None,
+        )
+
+        class FakeServer:
+            def __init__(self, config):
+                self.config = config
+                self.force_exit = False
+
+            def run(self):
+                controller.requested = True
+
+        cfg = SimpleNamespace(listen_host="127.0.0.1", listen_port=8001)
+        with mock.patch(
+            "api_log.__main__.RestartController", return_value=controller
+        ), mock.patch("uvicorn.Server", FakeServer), mock.patch(
+            "uvicorn.Config"
+        ), mock.patch(
+            "api_log.__main__.create_app", return_value=object()
+        ), mock.patch(
+            "api_log.__main__._restart_argv",
+            return_value=["python3", "-m", "api_log"],
+        ), mock.patch(
+            "api_log.__main__.os.execv"
+        ) as execv:
+            run(cfg)
+        execv.assert_called_once_with(
+            sys.executable, ["python3", "-m", "api_log"]
+        )
+
+    def test_integrated_style_exit_does_not_reexec(self):
+        controller = SimpleNamespace(
+            requested=False,
+            bind=lambda server: None,
+        )
+
+        class FakeServer:
+            def __init__(self, config):
+                self.force_exit = False
+
+            def run(self):
+                pass
+
+        cfg = SimpleNamespace(listen_host="127.0.0.1", listen_port=8001)
+        with mock.patch(
+            "api_log.__main__.RestartController", return_value=controller
+        ), mock.patch("uvicorn.Server", FakeServer), mock.patch(
+            "uvicorn.Config"
+        ), mock.patch(
+            "api_log.__main__.create_app", return_value=object()
+        ), mock.patch("api_log.__main__.os.execv") as execv:
+            run(cfg)
+        execv.assert_not_called()
+
+
+class VersionFlagTests(unittest.TestCase):
+    def test_version_flag(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), self.assertRaises(SystemExit) as ctx:
+            main(["--version"])
+        self.assertEqual(ctx.exception.code, 0)
+        self.assertEqual(buf.getvalue().strip(), f"api-log {api_log.__version__}")
 
 
 class PackagedExampleTests(unittest.TestCase):
