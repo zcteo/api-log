@@ -12,7 +12,7 @@ def make_cfg(tmpdir, **overrides):
     values = dict(
         enabled=True,
         directory=str(tmpdir / "sessions"),
-        shm_dir=str(tmpdir / "runtime"),
+        runtime_dir=str(tmpdir / "runtime"),
         access_key="",
         max_request_bytes=1024 * 1024,
         max_response_bytes=1024 * 1024,

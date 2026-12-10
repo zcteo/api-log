@@ -595,9 +595,9 @@ class SessionStoreTests(unittest.TestCase):
 
 
 class DirectDirStoreTests(unittest.TestCase):
-    def test_no_shm_dir_writes_directly_to_dir(self):
+    def test_no_runtime_dir_writes_directly_to_dir(self):
         with tempfile.TemporaryDirectory(prefix="api-log-direct-") as tmp:
-            cfg = make_cfg(Path(tmp), shm_dir="")
+            cfg = make_cfg(Path(tmp), runtime_dir="")
             store = SessionStore(cfg)
             store.initialize()
             self.addCleanup(store.close)

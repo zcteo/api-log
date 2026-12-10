@@ -49,22 +49,28 @@ python3 -m api_log
 api-log
 ```
 
-需要修改默认值时，复制示例并按需修改：
+需要修改默认值时，从包内示例生成配置：
 
 ```bash
-cp config.example.json config.json
+python3 -m api_log --print-example-config > config.json
 python3 -m api_log --config config.json
-```
-
-安装包内也自带示例配置，可以直接输出：
-
-```bash
-api-log --print-example-config > config.json
 ```
 
 默认监听 `0.0.0.0:8001`，把客户端原本指向上游的地址改到本服务即可。
 如果希望客户端零改动，可以交换端口：api-log 监听原上游端口，
 上游改到另一个端口。
+
+作为 pip 包安装后，默认数据目录跟随操作系统，与当前工作目录和包的
+安装位置无关，不会写进 `site-packages`，也不会因为从 `/` 启动而落到
+根目录：
+
+- Linux：`$XDG_DATA_HOME/api-log/sessions`，未设置时为
+  `~/.local/share/api-log/sessions`；
+- macOS：`~/Library/Application Support/api-log/sessions`；
+- Windows：`%LOCALAPPDATA%\api-log\sessions`；
+- 容器等场景：设置环境变量 `API_LOG_DATA_DIR` 可整体替换数据目录。
+
+需要放到别处时，在配置里把 `dir` 改成绝对路径即可。
 
 打开 `http://<host>:<port>/api-log` 查看会话记录。`access_key` 为空时
 允许匿名访问；非空时页面会要求输入密钥。
@@ -74,8 +80,9 @@ api-log --print-example-config > config.json
 
 ## 配置
 
-所有字段都有包内默认值，配置文件是可选的。`config.example.json` 列出
-了完整字段和默认值，可复制为 `config.json` 后按需修改。
+所有字段都有包内默认值，配置文件是可选的。包内自带
+`config.example.json`，列出了完整字段和默认值，可以用
+`--print-example-config` 输出后修改。
 
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -93,13 +100,9 @@ api-log --print-example-config > config.json
 | `newapi.dsn` | `""` | NewAPI 数据库 DSN；空表示不查用户名 |
 | `newapi.miss_ttl_seconds` | `60` | 未命中负缓存时长 |
 | `newapi.connect_timeout_seconds` | `3` | 查库连接超时 |
-| `dir` | `./sessions` | 持久化目录 |
-| `shm_dir` | `""` | 运行时 SQLite 与临时文件目录；为空时直接写 `dir`，不做定时备份 |
-| `backup_interval_seconds` | `300` | 配置 `shm_dir` 时的备份间隔 |
-
-`config.example.json` 里显式写了 `/dev/shm/api-log-sessions` 作为推荐的
-内存盘路径；删除该项或设为空字符串时，会直接写 `dir`，并且不启动
-定时备份。
+| `dir` | 平台数据目录 | 持久化目录；留空使用平台默认，支持 `~` 和环境变量，相对路径基于配置文件所在目录 |
+| `runtime_dir` | `""` | 运行时 SQLite 与临时文件目录；为空时直接写 `dir`，不做定时备份 |
+| `backup_interval_seconds` | `300` | 配置 `runtime_dir` 时的备份间隔 |
 | `max_request_bytes` / `max_response_bytes` | `64 MiB` | 单轮内容保存阈值 |
 | `max_capture_bytes` | `256 MiB` | 响应采集硬上限 |
 | `queue_max_bytes` | `64 MiB` | 后台写盘队列上限 |
@@ -114,6 +117,11 @@ api-log --print-example-config > config.json
 | `title.endpoint` | `""` | `fixed` 模式必填，完整标题接口 URL |
 | `title.key` | `""` | `fixed` 模式的 API key；可留空表示无鉴权 |
 | `title.timeout_seconds` | `30` | 标题生成超时 |
+
+`runtime_dir` 默认关闭（直接写 `dir`）。Linux 上想用内存盘降低磁盘 IO 时，
+可以设为 `/dev/shm/api-log-sessions`；其他平台请换成对应的临时目录。
+路径同样支持 `~` 和环境变量，相对路径基于配置文件所在目录解析。
+Windows 上可以写 `C:/api-log/sessions` 或 `%LOCALAPPDATA%/api-log/sessions`。
 
 采集参数全部在配置文件顶层；独立运行就是“必须记录”，因此没有
 `enabled` 开关，存储始终启用。
@@ -171,9 +179,9 @@ postgresql://user:password@127.0.0.1:5432/new-api
 
 ### 会话存储
 
-- 运行库默认直接写在 `dir`；配置了 `shm_dir` 时才写到内存盘，并按
-  `backup_interval_seconds` 定期备份到 `dir`。`shm_dir` 为空时不会启动
-  备份定时器。
+- 运行库默认直接写在 `dir`；配置了 `runtime_dir` 时才写到运行时目录
+  （通常是内存盘），并按 `backup_interval_seconds` 定期备份到 `dir`。
+  `runtime_dir` 为空时不会启动备份定时器。
 - 消息按内容哈希去重，请求只保存相对上一条请求的增量，重建时沿
   `base_request` 链拼接。
 - `title_enabled` 控制是否用会话模型自动生成标题。
@@ -187,10 +195,10 @@ postgresql://user:password@127.0.0.1:5432/new-api
 from api_log import ApiLog, SessionConfig
 
 cfg = SessionConfig.from_mapping(
-    {"enabled": True, "dir": "./sessions"},
-    access_key="secret",          # 可选：页面鉴权
-    base_dir="/srv/myapp",        # 相对路径基准
+    {"enabled": True},            # 只解析这个字典，其余字段用默认值
 )
+cfg.access_key = "secret"         # 宿主字段：页面鉴权，解析后赋值
+cfg.base_dir = "/srv/myapp"       # 宿主字段：相对路径基准，解析后赋值
 session_log = ApiLog(cfg, log=print)
 await session_log.start()
 session_log.install(app)          # 页面、API、静态资源一起安装
@@ -214,6 +222,10 @@ rec.finish(status, content_type, content_encoding)
 - NewAPI 用户名查询（使用 `SessionConfig` 里的 `newapi_*` 字段）；
 - 标题生成客户端与自动/固定模式逻辑；
 - 会话页、API、静态资源和 gzip 中间件。
+
+`SessionConfig.from_mapping` 只接受一个配置字典，不做额外的关键字
+覆盖；`access_key`、`base_dir` 这类宿主上下文在解析完成后直接给
+返回对象赋值即可（必须在 `ApiLog(...)` 之前完成）。
 
 `SessionConfig` 还携带 `route_prefix`、`home_url`、`cookie_name`、
 `capture_paths` 等页面/采集参数，`session_log.install(app)` 不需要再

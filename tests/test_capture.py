@@ -636,8 +636,8 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
         self.recorder = SessionRecorder(self.cfg, store=self.store)
         await self.recorder.start()
 
-    async def test_no_shm_dir_skips_backup_task(self):
-        await self._start(shm_dir="")
+    async def test_no_runtime_dir_skips_backup_task(self):
+        await self._start(runtime_dir="")
         self.assertFalse(self.store.backup_enabled)
         self.assertIsNone(self.recorder._backup_task)
         await self.recorder.stop()

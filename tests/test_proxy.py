@@ -67,7 +67,7 @@ class TransparentProxyTests(unittest.IsolatedAsyncioTestCase):
                     "/v1/responses",
                 ],
                 "dir": str(base / "sessions"),
-                "shm_dir": str(base / "runtime"),
+                "runtime_dir": str(base / "runtime"),
             },
             base_dir=base,
         )

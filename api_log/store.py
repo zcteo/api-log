@@ -537,13 +537,13 @@ class SessionStore:
         self.dir = Path(cfg.dir)
         if not self.dir.is_absolute():
             self.dir = base / self.dir
-        shm_dir = getattr(cfg, "shm_dir", "") or ""
-        if shm_dir:
-            self.runtime_dir = Path(shm_dir)
+        runtime_dir = getattr(cfg, "runtime_dir", "") or ""
+        if runtime_dir:
+            self.runtime_dir = Path(runtime_dir)
             if not self.runtime_dir.is_absolute():
                 self.runtime_dir = base / self.runtime_dir
         else:
-            # 未配置 shm_dir：直接写持久目录，不做快照/定时备份。
+            # 未配置 runtime_dir：直接写持久目录，不做快照/定时备份。
             self.runtime_dir = self.dir
         self.use_runtime_dir = (
             self.runtime_dir.resolve() != self.dir.resolve()
@@ -612,7 +612,7 @@ class SessionStore:
                 pass
 
     def _restore_snapshot(self):
-        """启动时把持久目录里的快照恢复到 /dev/shm。"""
+        """启动时把持久目录里的快照恢复到运行时目录（通常是内存盘）。"""
         if not self.use_runtime_dir:
             return
         if not self.backup_path.exists():
@@ -636,7 +636,7 @@ class SessionStore:
             raise
 
     def backup(self, force=False):
-        """把内存盘中的数据库在线备份到持久目录。"""
+        """把运行时目录中的数据库在线备份到持久目录。"""
         if not self._initialized or not self.use_runtime_dir:
             return False
         with self._backup_lock:

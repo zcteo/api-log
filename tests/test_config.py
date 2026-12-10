@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -15,6 +16,8 @@ from api_log.config import (
     ProxyConfig,
     SessionConfig,
     TitleConfig,
+    default_data_dir,
+    default_sessions_dir,
     should_capture_path,
 )
 
@@ -119,12 +122,15 @@ class CapturePathTests(unittest.TestCase):
 
 
 class ExampleDefaultsTests(unittest.TestCase):
-    """config.example.json 必须与包内默认值保持一致。"""
+    """包内 config.example.json 必须与代码默认值保持一致。"""
 
     def test_example_matches_builtin_defaults(self):
         root = Path(__file__).resolve().parents[1]
         example = json.loads(
-            (root / "config.example.json").read_text(encoding="utf-8")
+            (
+                Path(api_log.__file__).resolve().parent
+                / "config.example.json"
+            ).read_text(encoding="utf-8")
         )
         proxy = ProxyConfig.from_mapping({}, base_dir=root)
         session = proxy.session
@@ -163,7 +169,6 @@ class ExampleDefaultsTests(unittest.TestCase):
         )
 
         for key in (
-            "dir",
             "max_request_bytes",
             "max_response_bytes",
             "max_capture_bytes",
@@ -174,13 +179,15 @@ class ExampleDefaultsTests(unittest.TestCase):
             "auth_ttl_seconds",
             "open_files",
             "trust_proxy_headers",
+            "runtime_dir",
             "backup_interval_seconds",
         ):
             self.assertEqual(getattr(session, key), example[key], key)
 
-        # 示例配置显式启用 shm；代码默认不启用（直接写 dir）。
-        self.assertEqual(session.shm_dir, "")
-        self.assertEqual(example["shm_dir"], "/dev/shm/api-log-sessions")
+        # 示例里的 dir 留空，表示使用平台默认数据目录。
+        self.assertEqual(example["dir"], "")
+        self.assertEqual(session.dir, default_sessions_dir())
+        self.assertEqual(example["runtime_dir"], "")
 
         for key in ("enabled", "mode", "model", "endpoint", "key",
                     "timeout_seconds"):
@@ -203,11 +210,105 @@ class ExampleDefaultsTests(unittest.TestCase):
         self.assertEqual(cfg.title.key, "")
 
 
+class DefaultDirectoryTests(unittest.TestCase):
+    def test_default_dir_is_absolute_user_data_dir(self):
+        expected = Path(default_sessions_dir())
+        cfg = SessionConfig.from_mapping({})
+        self.assertTrue(Path(cfg.dir).is_absolute())
+        self.assertEqual(Path(cfg.dir), expected)
+        self.assertEqual(expected.parent.name, "api-log")
+        self.assertEqual(expected.name, "sessions")
+        self.assertNotIn("site-packages", cfg.dir)
+
+    def test_empty_or_null_dir_uses_default(self):
+        for value in ("", "  ", None):
+            cfg = SessionConfig.from_mapping({"dir": value})
+            self.assertEqual(Path(cfg.dir), Path(default_sessions_dir()))
+
+    def test_api_log_data_dir_override(self):
+        old = os.environ.get("API_LOG_DATA_DIR")
+        os.environ["API_LOG_DATA_DIR"] = "/tmp/api-log-data"
+        try:
+            cfg = SessionConfig.from_mapping({})
+            expected = Path("/tmp/api-log-data/sessions")
+            self.assertEqual(Path(cfg.dir), expected)
+            self.assertEqual(Path(default_sessions_dir()), expected)
+        finally:
+            if old is None:
+                del os.environ["API_LOG_DATA_DIR"]
+            else:
+                os.environ["API_LOG_DATA_DIR"] = old
+
+    @unittest.skipIf(
+        os.name == "nt" or sys.platform == "darwin",
+        "XDG 仅适用于 Linux/其他 POSIX 平台",
+    )
+    def test_xdg_data_home_is_used_on_linux(self):
+        old_xdg = os.environ.get("XDG_DATA_HOME")
+        old_override = os.environ.get("API_LOG_DATA_DIR")
+        os.environ.pop("API_LOG_DATA_DIR", None)
+        os.environ["XDG_DATA_HOME"] = "/tmp/xdg-data"
+        try:
+            cfg = SessionConfig.from_mapping({})
+            self.assertEqual(
+                Path(cfg.dir), Path("/tmp/xdg-data/api-log/sessions")
+            )
+        finally:
+            if old_xdg is None:
+                os.environ.pop("XDG_DATA_HOME", None)
+            else:
+                os.environ["XDG_DATA_HOME"] = old_xdg
+            if old_override is not None:
+                os.environ["API_LOG_DATA_DIR"] = old_override
+
+    def test_tilde_and_env_are_expanded(self):
+        os.environ["API_LOG_TEST_DIR"] = "/tmp/api-log-test"
+        try:
+            cfg = SessionConfig.from_mapping(
+                {
+                    "dir": "${API_LOG_TEST_DIR}/sessions",
+                    "runtime_dir": "~/api-log-shm",
+                }
+            )
+        finally:
+            del os.environ["API_LOG_TEST_DIR"]
+        self.assertEqual(cfg.dir, "/tmp/api-log-test/sessions")
+        self.assertEqual(
+            cfg.runtime_dir, os.path.expanduser("~/api-log-shm")
+        )
+
+    def test_relative_dir_stays_relative(self):
+        cfg = SessionConfig.from_mapping({"dir": "./data"})
+        self.assertEqual(cfg.dir, "./data")
+
+
+class SessionConfigFromMappingTests(unittest.TestCase):
+    def test_parses_only_the_given_mapping(self):
+        cfg = SessionConfig.from_mapping(
+            {"enabled": False, "access_key": "k", "dir": "./data"}
+        )
+        self.assertFalse(cfg.enabled)
+        self.assertEqual(cfg.access_key, "k")
+        self.assertEqual(cfg.dir, "./data")
+        self.assertIsNone(cfg.base_dir)
+
+    def test_host_fields_can_be_assigned_after_parse(self):
+        cfg = SessionConfig.from_mapping({})
+        cfg.access_key = "secret"
+        cfg.base_dir = "/srv/app"
+        self.assertEqual(cfg.access_key, "secret")
+        self.assertEqual(cfg.base_dir, "/srv/app")
+
+
 class ProxyConfigTests(unittest.TestCase):
     def test_defaults_are_usable_without_config(self):
         cfg = ProxyConfig.from_mapping({})
         self.assertEqual(cfg.upstream, "http://127.0.0.1:8002")
         self.assertEqual(cfg.session.home_url, "/")
+        self.assertTrue(cfg.session.enabled)
+
+    def test_standalone_is_always_enabled(self):
+        cfg = ProxyConfig.from_mapping({"enabled": False})
         self.assertTrue(cfg.session.enabled)
 
     def test_flat_storage_and_access_key(self):
@@ -216,13 +317,13 @@ class ProxyConfigTests(unittest.TestCase):
                 "upstream": "http://upstream.test",
                 "access_key": "secret",
                 "dir": "./data",
-                "shm_dir": "/tmp/api-log",
+                "runtime_dir": "/tmp/api-log",
                 "title": {"mode": "auto"},
             }
         )
         self.assertTrue(cfg.session.enabled)
         self.assertEqual(cfg.session.dir, "./data")
-        self.assertEqual(cfg.session.shm_dir, "/tmp/api-log")
+        self.assertEqual(cfg.session.runtime_dir, "/tmp/api-log")
         self.assertEqual(cfg.session.access_key, "secret")
         self.assertEqual(cfg.session.title.mode, "auto")
 
@@ -232,16 +333,6 @@ class ProxyConfigTests(unittest.TestCase):
 
 
 class PackagedExampleTests(unittest.TestCase):
-    def test_packaged_example_matches_root(self):
-        root = Path(__file__).resolve().parents[1] / "config.example.json"
-        packaged = (
-            Path(api_log.__file__).resolve().parent / "config.example.json"
-        )
-        self.assertEqual(
-            packaged.read_text(encoding="utf-8"),
-            root.read_text(encoding="utf-8"),
-        )
-
     def test_print_example_config(self):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):

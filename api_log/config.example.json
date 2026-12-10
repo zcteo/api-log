@@ -20,7 +20,7 @@
     "miss_ttl_seconds": 60,
     "connect_timeout_seconds": 3
   },
-  "dir": "./sessions",
+  "dir": "",
   "max_request_bytes": 67108864,
   "max_response_bytes": 67108864,
   "max_capture_bytes": 268435456,
@@ -31,7 +31,7 @@
   "auth_ttl_seconds": 43200,
   "open_files": 64,
   "trust_proxy_headers": false,
-  "shm_dir": "/dev/shm/api-log-sessions",
+  "runtime_dir": "",
   "backup_interval_seconds": 300,
   "title": {
     "enabled": true,

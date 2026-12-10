@@ -5,10 +5,19 @@
 """
 
 import os
+import sys
 from pathlib import Path
 
 
 DEFAULT_PREFIX = "/api-log"
+
+# 作为第三方包安装后，默认数据目录必须与当前工作目录、包安装位置无关，
+# 因此按平台落到用户数据目录，避免写进 site-packages：
+#   Linux:   $XDG_DATA_HOME/api-log 或 ~/.local/share/api-log
+#   macOS:   ~/Library/Application Support/api-log
+#   Windows: %LOCALAPPDATA%\api-log
+# 也可以用 API_LOG_DATA_DIR 显式指定（容器里常见）。
+DEFAULT_APP_DIR_NAME = "api-log"
 
 # 只采集明确支持对话语义的接口；/v1/models、/v1/embeddings 等只转发不记录。
 DEFAULT_CAPTURE_PATHS = (
@@ -17,6 +26,45 @@ DEFAULT_CAPTURE_PATHS = (
     "/v1/messages",
     "/v1/responses",
 )
+
+
+def _expand_path(raw):
+    """展开 ``~`` 与环境变量；相对路径保持相对，交由存储层基于基准目录解析。"""
+    return os.path.expandvars(os.path.expanduser(raw))
+
+
+def default_data_dir():
+    """返回平台相关的用户数据目录（绝对路径）。"""
+    override = os.environ.get("API_LOG_DATA_DIR", "").strip()
+    if override:
+        return Path(_expand_path(override))
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
+        root = (
+            Path(base)
+            if base
+            else Path.home() / "AppData" / "Local"
+        )
+        return root / DEFAULT_APP_DIR_NAME
+    if sys.platform == "darwin":
+        return (
+            Path.home()
+            / "Library"
+            / "Application Support"
+            / DEFAULT_APP_DIR_NAME
+        )
+    xdg = os.environ.get("XDG_DATA_HOME", "").strip()
+    root = (
+        Path(_expand_path(xdg))
+        if xdg
+        else Path.home() / ".local" / "share"
+    )
+    return root / DEFAULT_APP_DIR_NAME
+
+
+def default_sessions_dir():
+    """返回包内默认持久化目录（展开 ``~`` 后的绝对路径）。"""
+    return str(default_data_dir() / "sessions")
 
 
 def should_capture_path(capture_paths, path):
@@ -58,11 +106,15 @@ def _int_field(value, key, default, low, high):
     return raw
 
 
-def _path_field(value, key, default):
-    raw = value.get(key, default)
-    if not isinstance(raw, str) or not raw.strip():
-        raise ConfigError(f"session_log.{key} must be a non-empty string")
-    return raw.strip()
+def _dir_field(value):
+    """持久化目录：未配置或空字符串表示使用平台默认数据目录。"""
+    raw = value.get("dir", "")
+    if raw is None:
+        return default_sessions_dir()
+    if not isinstance(raw, str):
+        raise ConfigError("session_log.dir must be a string")
+    raw = raw.strip()
+    return _expand_path(raw) if raw else default_sessions_dir()
 
 
 def _optional_path_field(value, key, default=""):
@@ -72,7 +124,7 @@ def _optional_path_field(value, key, default=""):
         return ""
     if not isinstance(raw, str):
         raise ConfigError(f"session_log.{key} must be a string")
-    return raw.strip()
+    return _expand_path(raw.strip())
 
 
 class TitleConfig:
@@ -154,7 +206,7 @@ class SessionConfig:
     def __init__(
         self,
         enabled=True,
-        directory="./sessions",
+        directory=None,
         access_key="",
         max_request_bytes=64 * 1024 * 1024,
         max_response_bytes=64 * 1024 * 1024,
@@ -165,7 +217,7 @@ class SessionConfig:
         auth_ttl_seconds=12 * 3600,
         open_files=64,
         trust_proxy_headers=False,
-        shm_dir="",
+        runtime_dir="",
         backup_interval_seconds=300,
         max_capture_bytes=None,
         base_dir=None,
@@ -182,7 +234,7 @@ class SessionConfig:
         cookie_name="api_log_session",
     ):
         self.enabled = bool(enabled)
-        self.dir = directory
+        self.dir = _expand_path(directory) if directory else default_sessions_dir()
         self.access_key = access_key
         self.max_request_bytes = int(max_request_bytes)
         self.max_response_bytes = int(max_response_bytes)
@@ -193,7 +245,9 @@ class SessionConfig:
         self.auth_ttl_seconds = int(auth_ttl_seconds)
         self.open_files = int(open_files)
         self.trust_proxy_headers = bool(trust_proxy_headers)
-        self.shm_dir = shm_dir or ""
+        self.runtime_dir = (
+            _expand_path(runtime_dir) if runtime_dir else ""
+        )
         self.backup_interval_seconds = int(backup_interval_seconds)
         self.max_capture_bytes = (
             int(max_capture_bytes)
@@ -218,13 +272,21 @@ class SessionConfig:
         self.cookie_name = cookie_name
 
     @classmethod
-    def from_mapping(cls, value=None, *, access_key="", base_dir=None, enabled=None):
+    def from_mapping(cls, value=None):
+        """只解析传入的配置字典；字典里没有的字段使用默认值。
+
+        字典里没有 ``base_dir`` 之类的宿主上下文，由调用方在解析完成后
+        直接给返回对象赋值。
+        """
         if value is None:
             value = {}
         if not isinstance(value, dict):
             raise ConfigError("session_log must be an object")
 
-        directory = _path_field(value, "dir", "./sessions")
+        directory = _dir_field(value)
+        access_key = value.get("access_key", "")
+        if not isinstance(access_key, str):
+            raise ConfigError("access_key must be a string")
 
         newapi = value.get("newapi") or {}
         if not isinstance(newapi, dict):
@@ -263,11 +325,7 @@ class SessionConfig:
             raise ConfigError("cookie_name must be a non-empty string")
 
         return cls(
-            enabled=(
-                _bool_field(value, "enabled", True)
-                if enabled is None
-                else bool(enabled)
-            ),
+            enabled=_bool_field(value, "enabled", True),
             directory=directory,
             access_key=access_key,
             max_request_bytes=_int_field(
@@ -291,14 +349,14 @@ class SessionConfig:
             ),
             open_files=_int_field(value, "open_files", 64, 1, 1024),
             trust_proxy_headers=_bool_field(value, "trust_proxy_headers", False),
-            shm_dir=_optional_path_field(value, "shm_dir", ""),
+            runtime_dir=_optional_path_field(value, "runtime_dir", ""),
             backup_interval_seconds=_int_field(
                 value, "backup_interval_seconds", 300, 10, 86400
             ),
             max_capture_bytes=_int_field(
                 value, "max_capture_bytes", 256 * 1024 * 1024, 1024, 8 * 1024**3
             ),
-            base_dir=base_dir,
+            base_dir=None,
             title=TitleConfig.from_mapping(
                 value.get("title"),
                 default_enabled=_bool_field(value, "title_enabled", True),
@@ -398,17 +456,11 @@ class ProxyConfig:
         ):
             raise ConfigError("listen_port must be an integer between 1 and 65535")
 
-        access_key = value.get("access_key", "")
-        if not isinstance(access_key, str):
-            raise ConfigError("access_key must be a string")
-
         # 采集参数直接放在顶层，且独立部署时始终启用。
-        session = SessionConfig.from_mapping(
-            value,
-            access_key=access_key,
-            base_dir=base_dir,
-            enabled=True,
-        )
+        session = SessionConfig.from_mapping(value)
+        session.enabled = True
+        if base_dir:
+            session.base_dir = str(Path(base_dir).resolve())
 
         def bounded_int(key, default, low, high, source=value):
             raw = source.get(key, default)
